@@ -237,6 +237,14 @@ function mostrarAba(nome) {
   $('telaHistorico').classList.toggle('oculto', aba !== 'historico');
   document.querySelectorAll('.aba').forEach(function (b) { b.classList.toggle('ativo', b.dataset.aba === aba); });
 }
+// Confirmação em dois toques, sem depender das janelas do navegador
+function confirmado(botao) {
+  if (botao.dataset.ok) { delete botao.dataset.ok; botao.textContent = botao.dataset.texto; return true; }
+  botao.dataset.ok = '1';
+  botao.dataset.texto = botao.textContent;
+  botao.textContent = 'Toque de novo para confirmar';
+  return false;
+}
 function perfil() {
   var rec = $('perfil').value === 'recepcao';
   $('boxCam').classList.toggle('oculto', rec);
@@ -273,7 +281,7 @@ $('cadastrar').onclick = function () {
   chamar('cadastrarPessoa', [$('pin').value, $('nome').value, $('funcao').value], function () { $('nome').value = ''; });
 };
 $('gerar').onclick = function () {
-  if (confirm('Isso substitui a escala do mês escolhido. Continuar?')) {
+  if (confirmado($('gerar'))) {
     chamar('gerarEscala', [$('pin').value, $('mes').value, $('r1').value, $('r2').value, $('c1').value, $('c2').value]);
   }
 };
@@ -285,7 +293,11 @@ $('lista').onclick = function (ev) {
   var acao = ev.target.dataset.acao, id = ev.target.dataset.id;
   if (!acao) return;
   if (acao === 'reabrir' || acao === 'excluir') {
-    if (confirm('Confirma ' + acao + ' este quarto?')) chamar('corrigirQuarto', [$('pin').value, id, acao]);
+    if (!$('pin').value) return aviso('Digite o PIN da recepção para ' + acao + '.');
+    if (!confirmado(ev.target)) return;
+    chamar('corrigirQuarto', [$('pin').value, id, acao], function () {
+      aviso(acao === 'excluir' ? 'Quarto excluído.' : 'Quarto reaberto.');
+    });
     return;
   }
   var obs = '';
@@ -297,7 +309,10 @@ $('lista').onclick = function (ev) {
 };
 chamar('carregar');
 // Atualiza sozinho a cada minuto
-setInterval(function () { if (!document.hidden) chamar('carregar'); }, 60000);
+setInterval(function () {
+  if (document.hidden || $('msg').textContent || document.querySelector('[data-ok]')) return;
+  chamar('carregar');
+}, 60000);
 </script>
 </body>
 </html>
