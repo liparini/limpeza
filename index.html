@@ -15,6 +15,7 @@
   input,select,button{font:inherit;padding:10px;border:1px solid #d1d5db;border-radius:8px;margin:4px 0;width:100%;background:#fff;color:inherit}
   button{background:#1d4ed8;border-color:#1d4ed8;color:#fff;cursor:pointer}
   button.sec{background:#fff;color:#1d4ed8}
+  button:disabled{opacity:.5}
   button.verde{background:#15803d;border-color:#15803d}
   .linha{display:flex;gap:8px}
   .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
@@ -130,6 +131,7 @@ function aviso(t) {
 // Chama uma função do Code.gs e redesenha a tela
 function chamar(fn, args, depois) {
   aviso('Aguarde...');
+  var v = versao;
   fetch(API, { method: 'POST', body: JSON.stringify({ fn: fn, args: args || [] }) })
     .then(function (r) { return r.json(); })
     .catch(function () { throw new Error('Sem conexão com a planilha. Confira a internet e a implantação.'); })
@@ -137,9 +139,79 @@ function chamar(fn, args, depois) {
       if (r.erro) throw new Error(r.erro);
       aviso('');
       if (fn === 'historico') { registros = r.dados; if (depois) depois(); return; }
-      dados = r.dados; desenhar(); if (depois) depois();
+      if (v === versao && !Object.keys(salvando).length) { dados = r.dados; desenhar(); }
+      if (depois) depois();
     })
     .catch(function (e) { aviso(e.message); });
+}
+// Muda o quarto na tela na hora e grava na planilha em segundo plano
+var salvando = {}, versao = 0, sobrepostos = false;
+function pedir(fn, args) {
+  return fetch(API, { method: 'POST', body: JSON.stringify({ fn: fn, args: args }) })
+    .then(function (r) { return r.json(); })
+    .catch(function () { throw new Error('Sem conexão. A última marcação pode não ter sido salva.'); })
+    .then(function (r) { if (r.erro) throw new Error(r.erro); return r.dados; });
+}
+// Envia ao servidor o que já aparece na tela; se falhar, desfaz
+function enviar(fn, args, ids, desfazer, prefixo) {
+  if (Object.keys(salvando).length) sobrepostos = true;
+  ids.forEach(function (i) { salvando[i] = true; });
+  versao++;
+  aviso('');
+  desenhar();
+  var falhou = false;
+  function terminar(novos) {
+    ids.forEach(function (i) { delete salvando[i]; });
+    versao++;
+    if (Object.keys(salvando).length) return desenhar();
+    if (novos && !sobrepostos) { dados = novos; return desenhar(); }
+    sobrepostos = false;
+    var v = versao;
+    pedir('carregar', []).then(function (d) { if (v === versao) { dados = d; desenhar(); } })
+      .catch(function (e) { if (!falhou) aviso(e.message); });
+    desenhar();
+  }
+  pedir(fn, args).then(terminar, function (e) {
+    falhou = true;
+    aviso(prefixo + e.message);
+    sobrepostos = true;
+    desfazer();
+    terminar();
+  });
+}
+function marcar(id, acao, obs) {
+  var q = dados.quartos.filter(function (x) { return x.id === id; })[0];
+  var camareira = dados.escalaHoje.camareira;
+  if (!q || salvando[id]) return;
+  if (!camareira) return aviso('Não há camareira na escala de hoje. Avise a recepção.');
+  var anterior = Object.assign({}, q);
+  q.camareira = camareira;
+  if (acao === 'iniciar') q.status = 'Em limpeza';
+  else if (acao === 'concluir') q.status = 'Limpo';
+  else { q.status = 'Pendente'; q.obs = obs; }
+  enviar('marcarQuarto', [id, acao, obs], [id], function () { Object.assign(q, anterior); }, 'Quarto ' + q.quarto + ': ');
+}
+function incluir() {
+  var texto = $('numeros').value, tipo = $('tipo').value, nome = $('recepcionista').value, pin = $('pin').value;
+  if (!dados) return aviso('Aguarde a lista carregar.');
+  if (!nome) return aviso('Escolha a recepcionista.');
+  if (!pin) return aviso('Digite o PIN da recepção.');
+  var naLista = dados.quartos.map(function (x) { return x.quarto; });
+  var novos = [];
+  texto.split(/[\s,;]+/).forEach(function (n) {
+    if (!n || naLista.indexOf(n) >= 0) return;
+    naLista.push(n);
+    novos.push({ id: 'novo-' + versao + '-' + n, data: dados.hoje, quarto: n, tipo: tipo,
+      status: 'Pendente', recepcionista: nome });
+  });
+  if (!novos.length) return aviso('Digite um quarto que ainda não esteja na lista de hoje.');
+  var ids = novos.map(function (x) { return x.id; });
+  dados.quartos = dados.quartos.concat(novos);
+  $('numeros').value = '';
+  enviar('adicionarQuartos', [pin, texto, tipo, nome], ids, function () {
+    dados.quartos = dados.quartos.filter(function (x) { return ids.indexOf(x.id) < 0; });
+    if (!$('numeros').value) $('numeros').value = texto; // devolve o que foi digitado
+  }, 'Não incluído: ');
 }
 function opcoes(id, funcao, padrao) {
   var atual = escolhidos[id] || padrao || '';
@@ -176,7 +248,8 @@ function desenhar() {
   $('lista').innerHTML = visiveis.map(function (x) {
     var botoes = '';
     function b(acao, texto, classe) {
-      return '<button class="' + (classe || '') + '" data-acao="' + acao + '" data-id="' + esc(x.id) + '">' + texto + '</button>';
+      return '<button class="' + (classe || '') + '" data-acao="' + acao + '" data-id="' + esc(x.id) + '"' +
+        (salvando[x.id] ? ' disabled' : '') + '>' + texto + '</button>';
     }
     if (rec) botoes = (x.status !== 'Pendente' ? b('reabrir', 'Reabrir', 'sec') : '') + b('excluir', 'Excluir', 'sec');
     else if (x.status !== 'Limpo') botoes = (x.status === 'Pendente' ? b('iniciar', 'Iniciar') : '') +
@@ -187,6 +260,7 @@ function desenhar() {
       '<small>Incluído por ' + esc(x.recepcionista) + (x.incluido ? ' em ' + esc(x.incluido) : '') + (x.camareira ? ' | Camareira: ' + esc(x.camareira) : '') + '</small>' +
       (x.inicio || x.fim ? '<small>Início: ' + esc(x.inicio || '-') + ' | Fim: ' + esc(x.fim || '-') + '</small>' : '') +
       (x.obs ? '<small>Obs.: ' + esc(x.obs) + '</small>' : '') +
+      (salvando[x.id] ? '<small><b>Salvando...</b></small>' : '') +
       '<div class="linha">' + botoes + '</div></div>';
   }).join('') || '<section>Nenhum quarto nesta lista.</section>';
 
@@ -274,10 +348,7 @@ $('atualizar').onclick = function () { chamar('carregar'); };
 document.querySelectorAll('select').forEach(function (s) {
   if (s.id !== 'perfil') s.addEventListener('change', function () { escolhidos[s.id] = s.value; });
 });
-$('incluir').onclick = function () {
-  chamar('adicionarQuartos', [$('pin').value, $('numeros').value, $('tipo').value, $('recepcionista').value],
-    function () { $('numeros').value = ''; });
-};
+$('incluir').onclick = incluir;
 $('cadastrar').onclick = function () {
   chamar('cadastrarPessoa', [$('pin').value, $('nome').value, $('funcao').value], function () { $('nome').value = ''; });
 };
@@ -306,12 +377,12 @@ $('lista').onclick = function (ev) {
     obs = prompt('Qual o motivo?');
     if (!obs) return;
   }
-  chamar('marcarQuarto', [id, acao, obs]);
+  marcar(id, acao, obs);
 };
 chamar('carregar');
 // Atualiza sozinho a cada minuto
 setInterval(function () {
-  if (document.hidden || $('msg').textContent || document.querySelector('[data-ok]')) return;
+  if (document.hidden || Object.keys(salvando).length || $('msg').textContent || document.querySelector('[data-ok]')) return;
   chamar('carregar');
 }, 60000);
 </script>
