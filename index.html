@@ -15,6 +15,7 @@
   input,select,button{font:inherit;padding:10px;border:1px solid #d1d5db;border-radius:8px;margin:4px 0;width:100%;background:#fff;color:inherit}
   button{background:#1d4ed8;border-color:#1d4ed8;color:#fff;cursor:pointer}
   button.sec{background:#fff;color:#1d4ed8}
+  button.verde{background:#15803d;border-color:#15803d}
   .linha{display:flex;gap:8px}
   .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
   .card{background:#fff;border-radius:10px;padding:10px;text-align:center;font-size:.8rem}
@@ -179,7 +180,7 @@ function desenhar() {
     }
     if (rec) botoes = (x.status !== 'Pendente' ? b('reabrir', 'Reabrir', 'sec') : '') + b('excluir', 'Excluir', 'sec');
     else if (x.status !== 'Limpo') botoes = (x.status === 'Pendente' ? b('iniciar', 'Iniciar') : '') +
-      (x.status === 'Em limpeza' ? b('concluir', 'Concluir') : '') + b('pendencia', 'Não consegui', 'sec');
+      (x.status === 'Em limpeza' ? b('concluir', 'Concluir', 'verde') : '') + b('pendencia', 'Não consegui', 'sec');
     var cor = x.status === 'Limpo' ? 'limpo' : x.status === 'Em limpeza' ? 'andamento' : '';
     return '<div class="quarto ' + cor + '"><b>Quarto ' + esc(x.quarto) + '</b> - ' + esc(x.tipo) + ' - ' + esc(x.status) +
       (x.data < dados.hoje ? ' (de ' + esc(x.data.split('-').reverse().join('/')) + ')' : '') +
