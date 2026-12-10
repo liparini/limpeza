@@ -19,6 +19,9 @@
   .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
   .card{background:#fff;border-radius:10px;padding:10px;text-align:center;font-size:.8rem}
   .card b{display:block;font-size:1.6rem}
+  button.card{border:2px solid transparent;color:inherit;margin:0}
+  button.card.ativo,button.aba.ativo{border-color:#1d4ed8;background:#dbeafe;color:#1e3a8a}
+  .rolagem{overflow-x:auto}
   .quarto{border-left:6px solid #dc2626;background:#fff;border-radius:10px;padding:12px;margin-bottom:8px}
   .quarto.andamento{border-color:#d97706}
   .quarto.limpo{border-color:#16a34a}
@@ -39,18 +42,24 @@
       <select id="perfil"><option value="camareira">Sou camareira</option><option value="recepcao">Sou da recepção</option></select>
       <button class="sec" id="atualizar">Atualizar</button>
     </div>
-    <div id="boxCam"><label>Meu nome<select id="camareira"></select></label></div>
+    <p id="boxCam">Camareira do dia: <b id="camareira"></b></p>
     <div id="boxRec" class="oculto">
       <label>Recepcionista do dia<select id="recepcionista"></select></label>
       <label>PIN da recepção<input id="pin" type="password" inputmode="numeric"></label>
     </div>
   </section>
 
+  <div id="abas" class="linha oculto">
+    <button class="sec aba ativo" data-aba="hoje">Hoje</button>
+    <button class="sec aba" data-aba="historico">Histórico</button>
+  </div>
+
+  <div id="telaHoje">
   <div class="cards">
-    <div class="card"><b id="total">0</b>Quartos</div>
-    <div class="card"><b id="limpos">0</b>Limpos</div>
-    <div class="card"><b id="andamento">0</b>Em limpeza</div>
-    <div class="card"><b id="pendentes">0</b>A limpar</div>
+    <button class="card" data-filtro="todos"><b id="total">0</b>Quartos</button>
+    <button class="card" data-filtro="Limpo"><b id="limpos">0</b>Limpos</button>
+    <button class="card" data-filtro="Em limpeza"><b id="andamento">0</b>Em limpeza</button>
+    <button class="card" data-filtro="Pendente"><b id="pendentes">0</b>A limpar</button>
   </div>
 
   <div id="admin" class="oculto">
@@ -87,10 +96,28 @@
       <table><thead><tr><th>Dia</th><th>Recepção</th><th>Camareira</th></tr></thead><tbody id="escala"></tbody></table>
     </details>
   </div>
+  </div>
+
+  <div id="telaHistorico" class="oculto">
+    <section>
+      <label>Período<select id="periodo"><option value="dia">Dia</option><option value="semana">Semana</option><option value="mes">Mês</option><option value="ano">Ano</option></select></label>
+      <label>Data de referência<input id="ref" type="date"></label>
+      <button id="consultar">Consultar</button>
+      <label>Camareira<select id="filtroCam"><option value="">Todas</option></select></label>
+      <label>Quarto<input id="filtroQuarto" placeholder="Todos"></label>
+    </section>
+    <section>
+      <h2 id="titulo">Escolha o período e toque em Consultar</h2>
+      <table><thead><tr><th>Camareira</th><th>Quartos limpos</th></tr></thead><tbody id="resumo"></tbody></table>
+    </section>
+    <section class="rolagem">
+      <table><thead><tr><th>Limpo em</th><th>Quarto</th><th>Camareira</th><th>Tipo</th><th>Incluído em</th></tr></thead><tbody id="detalhes"></tbody></table>
+    </section>
+  </div>
 </main>
 <script>
 var API = 'https://script.google.com/macros/s/AKfycbzBmURNMOFbeBHyL6TW0nGaLTGd1FjLckrjV7N9m2HrC0IOaGYQp93aeUbYyObpq2Z4/exec';
-var dados = null, escolhidos = {};
+var dados = null, escolhidos = {}, filtro = '', aba = 'hoje', registros = [], periodoTexto = '';
 function $(id) { return document.getElementById(id); }
 function esc(t) {
   return String(t || '').replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; });
@@ -107,7 +134,9 @@ function chamar(fn, args, depois) {
     .catch(function () { throw new Error('Sem conexão com a planilha. Confira a internet e a implantação.'); })
     .then(function (r) {
       if (r.erro) throw new Error(r.erro);
-      dados = r.dados; aviso(''); desenhar(); if (depois) depois();
+      aviso('');
+      if (fn === 'historico') { registros = r.dados; if (depois) depois(); return; }
+      dados = r.dados; desenhar(); if (depois) depois();
     })
     .catch(function (e) { aviso(e.message); });
 }
@@ -121,7 +150,9 @@ function opcoes(id, funcao, padrao) {
 function desenhar() {
   var hoje = dados.escalaHoje;
   $('data').textContent = '- ' + dados.hoje.split('-').reverse().join('/');
-  opcoes('camareira', 'camareira', hoje.camareira);
+  $('camareira').textContent = hoje.camareira || 'sem escala (avise a recepção)';
+  if (!$('dia').value) $('dia').value = dados.hoje;
+  if (!$('ref').value) $('ref').value = dados.hoje;
   opcoes('recepcionista', 'recepcionista', hoje.recepcionista);
   ['r1', 'r2', 'rt'].forEach(function (i) { opcoes(i, 'recepcionista'); });
   ['c1', 'c2', 'ct'].forEach(function (i) { opcoes(i, 'camareira'); });
@@ -135,7 +166,13 @@ function desenhar() {
   $('pendentes').textContent = conta('Pendente');
 
   var rec = $('perfil').value === 'recepcao';
-  $('lista').innerHTML = q.map(function (x) {
+  document.querySelectorAll('.card').forEach(function (c) { c.classList.toggle('ativo', c.dataset.filtro === filtro); });
+  // Sem filtro escolhido, aparecem só os que ainda não estão limpos
+  var visiveis = q.filter(function (x) {
+    if (!filtro) return x.status !== 'Limpo';
+    return filtro === 'todos' || x.status === filtro;
+  });
+  $('lista').innerHTML = visiveis.map(function (x) {
     var botoes = '';
     function b(acao, texto, classe) {
       return '<button class="' + (classe || '') + '" data-acao="' + acao + '" data-id="' + esc(x.id) + '">' + texto + '</button>';
@@ -146,23 +183,84 @@ function desenhar() {
     var cor = x.status === 'Limpo' ? 'limpo' : x.status === 'Em limpeza' ? 'andamento' : '';
     return '<div class="quarto ' + cor + '"><b>Quarto ' + esc(x.quarto) + '</b> - ' + esc(x.tipo) + ' - ' + esc(x.status) +
       (x.data < dados.hoje ? ' (de ' + esc(x.data.split('-').reverse().join('/')) + ')' : '') +
-      '<small>Incluído por ' + esc(x.recepcionista) + (x.camareira ? ' | Camareira: ' + esc(x.camareira) : '') + '</small>' +
+      '<small>Incluído por ' + esc(x.recepcionista) + (x.incluido ? ' em ' + esc(x.incluido) : '') + (x.camareira ? ' | Camareira: ' + esc(x.camareira) : '') + '</small>' +
       (x.inicio || x.fim ? '<small>Início: ' + esc(x.inicio || '-') + ' | Fim: ' + esc(x.fim || '-') + '</small>' : '') +
       (x.obs ? '<small>Obs.: ' + esc(x.obs) + '</small>' : '') +
       '<div class="linha">' + botoes + '</div></div>';
-  }).join('') || '<section>Nenhum quarto na lista de hoje.</section>';
+  }).join('') || '<section>Nenhum quarto nesta lista.</section>';
 
   $('escala').innerHTML = dados.escalaMes.map(function (e) {
     return '<tr><td>' + esc(e.data.slice(8)) + '</td><td>' + esc(e.recepcionista) + '</td><td>' + esc(e.camareira) + '</td></tr>';
   }).join('');
 }
+// Primeiro e último dia do período que contém a data de referência
+function intervalo() {
+  var p = $('periodo').value, r = $('ref').value;
+  var d = new Date(r + 'T12:00:00Z');
+  function iso(x) { return x.toISOString().slice(0, 10); }
+  if (p === 'dia') return [r, r];
+  if (p === 'ano') return [r.slice(0, 4) + '-01-01', r.slice(0, 4) + '-12-31'];
+  if (p === 'mes') {
+    return [r.slice(0, 7) + '-01', iso(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0, 12)))];
+  }
+  d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); // segunda-feira
+  var ini = iso(d);
+  d.setUTCDate(d.getUTCDate() + 6);
+  return [ini, iso(d)];
+}
+function br(dia) { return dia.split('-').reverse().join('/'); }
+function desenharHistorico() {
+  var cam = $('filtroCam').value, num = $('filtroQuarto').value.trim();
+  var nomes = [];
+  dados.equipe.forEach(function (p) { if (p.funcao === 'camareira') nomes.push(p.nome); });
+  registros.forEach(function (x) { if (nomes.indexOf(x.camareira) < 0) nomes.push(x.camareira); });
+  $('filtroCam').innerHTML = '<option value="">Todas</option>' +
+    nomes.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('');
+  $('filtroCam').value = cam;
+  var lista = registros.filter(function (x) {
+    return (!cam || x.camareira === cam) && (!num || x.quarto === num);
+  });
+  var total = {};
+  lista.forEach(function (x) { total[x.camareira] = (total[x.camareira] || 0) + 1; });
+  $('titulo').textContent = periodoTexto + ': ' + lista.length + ' limpeza(s)';
+  $('resumo').innerHTML = Object.keys(total).map(function (n) {
+    return '<tr><td>' + esc(n) + '</td><td>' + total[n] + '</td></tr>';
+  }).join('');
+  $('detalhes').innerHTML = lista.map(function (x) {
+    return '<tr><td>' + br(x.dia) + ' ' + esc(x.hora) + '</td><td>' + esc(x.quarto) + '</td><td>' +
+      esc(x.camareira) + '</td><td>' + esc(x.tipo) + '</td><td>' + esc(x.incluido || '-') + '</td></tr>';
+  }).join('');
+}
+function mostrarAba(nome) {
+  aba = nome;
+  $('telaHoje').classList.toggle('oculto', aba !== 'hoje');
+  $('telaHistorico').classList.toggle('oculto', aba !== 'historico');
+  document.querySelectorAll('.aba').forEach(function (b) { b.classList.toggle('ativo', b.dataset.aba === aba); });
+}
 function perfil() {
   var rec = $('perfil').value === 'recepcao';
   $('boxCam').classList.toggle('oculto', rec);
-  ['boxRec', 'admin', 'config'].forEach(function (i) { $(i).classList.toggle('oculto', !rec); });
+  if (!rec) mostrarAba('hoje');
+  ['boxRec', 'admin', 'config', 'abas'].forEach(function (i) { $(i).classList.toggle('oculto', !rec); });
   if (dados) desenhar();
 }
 $('perfil').onchange = perfil;
+document.querySelectorAll('.aba').forEach(function (b) { b.onclick = function () { mostrarAba(b.dataset.aba); }; });
+document.querySelectorAll('.card').forEach(function (c) {
+  c.onclick = function () {
+    filtro = filtro === c.dataset.filtro ? '' : c.dataset.filtro;
+    if (dados) desenhar();
+  };
+});
+$('consultar').onclick = function () {
+  if (!dados || !$('ref').value) return aviso('Escolha uma data.');
+  var i = intervalo();
+  chamar('historico', [$('pin').value, i[0], i[1]], function () {
+    periodoTexto = i[0] === i[1] ? br(i[0]) : br(i[0]) + ' a ' + br(i[1]);
+    desenharHistorico();
+  });
+};
+$('filtroCam').onchange = $('filtroQuarto').oninput = function () { if (periodoTexto) desenharHistorico(); };
 $('atualizar').onclick = function () { chamar('carregar'); };
 document.querySelectorAll('select').forEach(function (s) {
   if (s.id !== 'perfil') s.addEventListener('change', function () { escolhidos[s.id] = s.value; });
@@ -181,7 +279,6 @@ $('gerar').onclick = function () {
 };
 $('trocar').onclick = function () {
   delete escolhidos.recepcionista;
-  delete escolhidos.camareira;
   chamar('alterarDia', [$('pin').value, $('dia').value, $('rt').value, $('ct').value]);
 };
 $('lista').onclick = function (ev) {
@@ -196,7 +293,7 @@ $('lista').onclick = function (ev) {
     obs = prompt('Qual o motivo?');
     if (!obs) return;
   }
-  chamar('marcarQuarto', [id, acao, $('camareira').value, obs]);
+  chamar('marcarQuarto', [id, acao, obs]);
 };
 chamar('carregar');
 // Atualiza sozinho a cada minuto
