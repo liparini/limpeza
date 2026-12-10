@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controle de Quartos</title>
+<style>
+  *{box-sizing:border-box}
+  body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f3f4f6;color:#111827}
+  main{max-width:760px;margin:auto;padding:16px}
+  h1{font-size:1.3rem;margin:0 0 12px}
+  h2{font-size:1rem;margin:0 0 8px}
+  section,details{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px}
+  summary{font-weight:600;cursor:pointer}
+  input,select,button{font:inherit;padding:10px;border:1px solid #d1d5db;border-radius:8px;margin:4px 0;width:100%;background:#fff;color:inherit}
+  button{background:#1d4ed8;border-color:#1d4ed8;color:#fff;cursor:pointer}
+  button.sec{background:#fff;color:#1d4ed8}
+  .linha{display:flex;gap:8px}
+  .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+  .card{background:#fff;border-radius:10px;padding:10px;text-align:center;font-size:.8rem}
+  .card b{display:block;font-size:1.6rem}
+  .quarto{border-left:6px solid #dc2626;background:#fff;border-radius:10px;padding:12px;margin-bottom:8px}
+  .quarto.andamento{border-color:#d97706}
+  .quarto.limpo{border-color:#16a34a}
+  .quarto small{display:block;color:#4b5563}
+  #msg{position:sticky;top:0;padding:10px;border-radius:8px;background:#fef3c7;display:none}
+  table{width:100%;border-collapse:collapse;font-size:.85rem}
+  td,th{border-bottom:1px solid #e5e7eb;padding:6px;text-align:left}
+  .oculto{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Controle de Quartos <span id="data"></span></h1>
+  <div id="msg" role="status"></div>
+
+  <section>
+    <div class="linha">
+      <select id="perfil"><option value="camareira">Sou camareira</option><option value="recepcao">Sou da recepção</option></select>
+      <button class="sec" id="atualizar">Atualizar</button>
+    </div>
+    <div id="boxCam"><label>Meu nome<select id="camareira"></select></label></div>
+    <div id="boxRec" class="oculto">
+      <label>Recepcionista do dia<select id="recepcionista"></select></label>
+      <label>PIN da recepção<input id="pin" type="password" inputmode="numeric"></label>
+    </div>
+  </section>
+
+  <div class="cards">
+    <div class="card"><b id="total">0</b>Quartos</div>
+    <div class="card"><b id="limpos">0</b>Limpos</div>
+    <div class="card"><b id="andamento">0</b>Em limpeza</div>
+    <div class="card"><b id="pendentes">0</b>A limpar</div>
+  </div>
+
+  <div id="admin" class="oculto">
+    <section>
+      <h2>Incluir quartos</h2>
+      <input id="numeros" placeholder="Ex.: 101, 102, 205" inputmode="text">
+      <select id="tipo"><option>Check-out</option><option>Arrumação</option></select>
+      <button id="incluir">Incluir na lista</button>
+    </section>
+  </div>
+
+  <div id="lista"></div>
+
+  <div id="config" class="oculto">
+    <details>
+      <summary>Cadastrar equipe</summary>
+      <input id="nome" placeholder="Nome">
+      <select id="funcao"><option value="recepcionista">Recepcionista</option><option value="camareira">Camareira</option></select>
+      <button id="cadastrar">Cadastrar</button>
+    </details>
+    <details>
+      <summary>Escala do mês (12x36)</summary>
+      <label>Mês<input id="mes" type="month"></label>
+      <label>Recepcionista que trabalha no dia 1<select id="r1"></select></label>
+      <label>Outra recepcionista<select id="r2"></select></label>
+      <label>Camareira que trabalha no dia 1<select id="c1"></select></label>
+      <label>Outra camareira<select id="c2"></select></label>
+      <button id="gerar">Gerar escala</button>
+      <h2>Trocar um dia</h2>
+      <label>Data<input id="dia" type="date"></label>
+      <label>Recepcionista<select id="rt"></select></label>
+      <label>Camareira<select id="ct"></select></label>
+      <button id="trocar">Salvar troca</button>
+      <table><thead><tr><th>Dia</th><th>Recepção</th><th>Camareira</th></tr></thead><tbody id="escala"></tbody></table>
+    </details>
+  </div>
+</main>
+<script>
+var API = 'https://script.google.com/macros/s/AKfycbzBmURNMOFbeBHyL6TW0nGaLTGd1FjLckrjV7N9m2HrC0IOaGYQp93aeUbYyObpq2Z4/exec';
+var dados = null, escolhidos = {};
+function $(id) { return document.getElementById(id); }
+function esc(t) {
+  return String(t || '').replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; });
+}
+function aviso(t) {
+  $('msg').textContent = t;
+  $('msg').style.display = t ? 'block' : 'none';
+}
+// Chama uma função do Code.gs e redesenha a tela
+function chamar(fn, args, depois) {
+  aviso('Aguarde...');
+  fetch(API, { method: 'POST', body: JSON.stringify({ fn: fn, args: args || [] }) })
+    .then(function (r) { return r.json(); })
+    .catch(function () { throw new Error('Sem conexão com a planilha. Confira a internet e a implantação.'); })
+    .then(function (r) {
+      if (r.erro) throw new Error(r.erro);
+      dados = r.dados; aviso(''); desenhar(); if (depois) depois();
+    })
+    .catch(function (e) { aviso(e.message); });
+}
+function opcoes(id, funcao, padrao) {
+  var atual = escolhidos[id] || padrao || '';
+  $(id).innerHTML = '<option value="">Escolha...</option>' + dados.equipe
+    .filter(function (p) { return p.funcao === funcao; })
+    .map(function (p) { return '<option>' + esc(p.nome) + '</option>'; }).join('');
+  $(id).value = atual;
+}
+function desenhar() {
+  var hoje = dados.escalaHoje;
+  $('data').textContent = '- ' + dados.hoje.split('-').reverse().join('/');
+  opcoes('camareira', 'camareira', hoje.camareira);
+  opcoes('recepcionista', 'recepcionista', hoje.recepcionista);
+  ['r1', 'r2', 'rt'].forEach(function (i) { opcoes(i, 'recepcionista'); });
+  ['c1', 'c2', 'ct'].forEach(function (i) { opcoes(i, 'camareira'); });
+  if (!$('mes').value) $('mes').value = dados.hoje.slice(0, 7);
+
+  var q = dados.quartos;
+  function conta(s) { return q.filter(function (x) { return x.status === s; }).length; }
+  $('total').textContent = q.length;
+  $('limpos').textContent = conta('Limpo');
+  $('andamento').textContent = conta('Em limpeza');
+  $('pendentes').textContent = conta('Pendente');
+
+  var rec = $('perfil').value === 'recepcao';
+  $('lista').innerHTML = q.map(function (x) {
+    var botoes = '';
+    function b(acao, texto, classe) {
+      return '<button class="' + (classe || '') + '" data-acao="' + acao + '" data-id="' + esc(x.id) + '">' + texto + '</button>';
+    }
+    if (rec) botoes = (x.status !== 'Pendente' ? b('reabrir', 'Reabrir', 'sec') : '') + b('excluir', 'Excluir', 'sec');
+    else if (x.status !== 'Limpo') botoes = (x.status === 'Pendente' ? b('iniciar', 'Iniciar') : '') +
+      (x.status === 'Em limpeza' ? b('concluir', 'Concluir') : '') + b('pendencia', 'Não consegui', 'sec');
+    var cor = x.status === 'Limpo' ? 'limpo' : x.status === 'Em limpeza' ? 'andamento' : '';
+    return '<div class="quarto ' + cor + '"><b>Quarto ' + esc(x.quarto) + '</b> - ' + esc(x.tipo) + ' - ' + esc(x.status) +
+      (x.data < dados.hoje ? ' (de ' + esc(x.data.split('-').reverse().join('/')) + ')' : '') +
+      '<small>Incluído por ' + esc(x.recepcionista) + (x.camareira ? ' | Camareira: ' + esc(x.camareira) : '') + '</small>' +
+      (x.inicio || x.fim ? '<small>Início: ' + esc(x.inicio || '-') + ' | Fim: ' + esc(x.fim || '-') + '</small>' : '') +
+      (x.obs ? '<small>Obs.: ' + esc(x.obs) + '</small>' : '') +
+      '<div class="linha">' + botoes + '</div></div>';
+  }).join('') || '<section>Nenhum quarto na lista de hoje.</section>';
+
+  $('escala').innerHTML = dados.escalaMes.map(function (e) {
+    return '<tr><td>' + esc(e.data.slice(8)) + '</td><td>' + esc(e.recepcionista) + '</td><td>' + esc(e.camareira) + '</td></tr>';
+  }).join('');
+}
+function perfil() {
+  var rec = $('perfil').value === 'recepcao';
+  $('boxCam').classList.toggle('oculto', rec);
+  ['boxRec', 'admin', 'config'].forEach(function (i) { $(i).classList.toggle('oculto', !rec); });
+  if (dados) desenhar();
+}
+$('perfil').onchange = perfil;
+$('atualizar').onclick = function () { chamar('carregar'); };
+document.querySelectorAll('select').forEach(function (s) {
+  if (s.id !== 'perfil') s.addEventListener('change', function () { escolhidos[s.id] = s.value; });
+});
+$('incluir').onclick = function () {
+  chamar('adicionarQuartos', [$('pin').value, $('numeros').value, $('tipo').value, $('recepcionista').value],
+    function () { $('numeros').value = ''; });
+};
+$('cadastrar').onclick = function () {
+  chamar('cadastrarPessoa', [$('pin').value, $('nome').value, $('funcao').value], function () { $('nome').value = ''; });
+};
+$('gerar').onclick = function () {
+  if (confirm('Isso substitui a escala do mês escolhido. Continuar?')) {
+    chamar('gerarEscala', [$('pin').value, $('mes').value, $('r1').value, $('r2').value, $('c1').value, $('c2').value]);
+  }
+};
+$('trocar').onclick = function () {
+  delete escolhidos.recepcionista;
+  delete escolhidos.camareira;
+  chamar('alterarDia', [$('pin').value, $('dia').value, $('rt').value, $('ct').value]);
+};
+$('lista').onclick = function (ev) {
+  var acao = ev.target.dataset.acao, id = ev.target.dataset.id;
+  if (!acao) return;
+  if (acao === 'reabrir' || acao === 'excluir') {
+    if (confirm('Confirma ' + acao + ' este quarto?')) chamar('corrigirQuarto', [$('pin').value, id, acao]);
+    return;
+  }
+  var obs = '';
+  if (acao === 'pendencia') {
+    obs = prompt('Qual o motivo?');
+    if (!obs) return;
+  }
+  chamar('marcarQuarto', [id, acao, $('camareira').value, obs]);
+};
+chamar('carregar');
+// Atualiza sozinho a cada minuto
+setInterval(function () { if (!document.hidden) chamar('carregar'); }, 60000);
+</script>
+</body>
+</html>
